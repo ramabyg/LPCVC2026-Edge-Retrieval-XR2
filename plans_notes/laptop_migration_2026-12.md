@@ -57,7 +57,10 @@ uv venv --python 3.10 /data/envs/lpcvc
 source /data/envs/lpcvc/bin/activate
 cd /data/projects/LPCVC2026-Edge-Retrieval-XR2
 uv pip install -r requirements.lock.txt
-uv pip install -e ./clip_model -e .
+uv pip install --no-deps -e ./clip_model -e .
+# onnxruntime (CPU, required by AIMET) and onnxruntime-gpu write the same package folder.
+# Reinstall the GPU build last so it wins, as it did in the old env:
+uv pip install --reinstall-package onnxruntime-gpu onnxruntime-gpu==1.23.2
 echo "alias lpcvc='source /data/envs/lpcvc/bin/activate'" >> ~/.bashrc
 ```
 
@@ -94,9 +97,11 @@ rsync -av ~/.claude/projects/-mnt-rama-ml-projects-LPCVC2026-Edge-Retrieval-XR2/
   rama@rama-forge:~/.claude/projects/-data-projects-LPCVC2026-Edge-Retrieval-XR2/memory/
 ```
 
+# CLIP weights (351 MB): the openaipublic download stalled on the laptop, so copy it
+rsync -a ~/.cache/clip/ViT-B-16.pt rama@rama-forge:/home/rama/.cache/clip/
+
 Not copied:
 - `exported_onnx/` (5.6 GB): regenerate with `export_onnx.py`, plus `quantize_aimet.py` for the AIMET builds.
-- `~/.cache/clip`: downloads on the first `clip.load`.
 - `__pycache__/`, `*.egg-info/`.
 
 ---
@@ -151,7 +156,7 @@ or skip it until it's needed. COCO alone covers evaluation and most training run
 | 4 | `python src/platform/export_onnx.py --encoder image && python src/platform/export_onnx.py --encoder text` | writes `exported_onnx/*.onnx` + `.onnx.data` |
 | 5 | `python src/local/inference_onnx.py --mode fp32` | **0.8728** |
 | 6 | `python src/debug/evaluate_coco1k.py` | runs end to end (confirms COCO layout) |
-| 7 | `python src/platform/run_on_device.py --precision fp32 --dry-run` | AI Hub auth + datasets `d9em5ngv2`/`d7znj16y7` resolve |
+| 7 | `python src/platform/run_on_device.py --precision fp32 --dry-run` | dry run prints placeholder table; datasets `d7mgrjpl7`/`d9ke4jdd9` (uploaded 2026-12-03) |
 | 8 | `python src/platform/run_on_device.py --precision fp32` | **0.8805, ~25.1 ms** on Galaxy S22 |
 
 If 3 and 8 both match, the move is done.
@@ -184,3 +189,55 @@ If 3 and 8 both match, the move is done.
 Write each phase up as you go: results tables plus the "why" behind each failure. The
 INT8 investigation (0.05 → 0.876 R@10, then why it was still slower than FP32) is
 already article material.
+
+---
+
+## MIGRATION RUN 2026-12-03 — done; all 8 checks pass on rama-forge
+
+| # | Check | Result |
+|---|---|---|
+| 1 | torch + GPU | torch 2.12.1+cu130 sees the RTX PRO 1000 (sm_120) |
+| 2 | imports | `aimet_onnx`, `qai_hub`, `clip`, `peft` OK; `uv pip check` clean |
+| 3 | PyTorch FP32 local | **0.8805** (same as old host) |
+| 4 | ONNX export | both encoders exported |
+| 5 | ONNX FP32 local | **0.8728** (same as old host) |
+| 6 | COCO Karpathy 1K (base ViT-B/16, PyTorch FP32) | **R@1 73.10 / R@5 92.30 / R@10 96.70**: first baseline on the new proxy eval |
+| 7 | AI Hub dry run | OK (but see expired datasets below) |
+| 8 | FP32 on Galaxy S22 | **0.8805, 16.70 + 4.39 = 21.09 ms** (`profile_logs/on_device_fp32_20261203_052120.txt`) |
+
+Data on the laptop: `/data/datasets/lpcvc_track1_sample_data` (copied) and
+`/data/datasets/coco/{dataset_coco.json,train2014 (82,783),val2014 (40,504)}` (downloaded).
+Flickr30k skipped for now.
+
+### What broke on the way, and the fixes (all committed)
+
+1. **The lock was not installable by uv.** `qai-hub-models 0.3.2` pins torch 1.13.1 /
+   torchvision ≤0.14.1. pip had installed it anyway; uv refuses. The package is unused,
+   so it was removed from the lock.
+2. **torch failed to import (`undefined symbol: ncclCommResume`).** The lock carried both cu12
+   and cu13 builds of cudnn, cusparselt, nccl and nvshmem. Each pair writes the same `.so` files.
+   In the old env cu13 won every clash; on the fresh install cu12 won for NCCL. The four cu12
+   wheels are required by nothing, so they were removed from the lock.
+3. **ONNX Runtime showed CPU only.** `onnxruntime` (CPU, needed by AIMET) and `onnxruntime-gpu`
+   share a package folder. Reinstalling the GPU build last restores the old env's provider list.
+   This is now in step 2.
+4. **CLIP weight download stalled** at 129 / 351 MB, so the weights were copied from the old host (step 3).
+5. **`evaluate_coco1k.py` only handled the 2017 layout.** It rebuilt filenames as
+   `val2014/000000XXXXXX.jpg`, which matches neither release. It now tries the Karpathy
+   path as-is first (2014 layout), then the 2017 layouts.
+6. **AI Hub datasets `d9em5ngv2` / `d7znj16y7` had expired.** `upload_dataset.py` still hardcoded
+   `/mnt/rama_ml/...`, so it now reads the paths from `config.py`. Re-uploaded as
+   **`d7mgrjpl7` (images) / `d9ke4jdd9` (text)**, now the defaults in `config.py`.
+
+### Open follow-ups
+
+- **ONNX Runtime's CUDA provider doesn't load in this env, on either machine.**
+  `libcublasLt.so.12` is not found and ORT falls back to CPU (54 ms/img on the laptop). It was
+  the same on the old host, so local ORT numbers have always been CPU. Not a migration regression.
+  Fixing it needs the CUDA 12 cuDNN alongside torch's CUDA 13 one, so leave it for the TensorRT
+  work in `/data/envs/ml`, where ORT 1.32 already lists the TensorRT/CUDA providers.
+- **FP32 device latency moved from 25.14 ms (2026-08-12) to 21.09 ms**, with the same ONNX recipe,
+  device family and compile options. Most likely an AI Hub compiler/runtime update or a different
+  device in the S22 pool. Re-baseline every precision mode against the new number; don't compare
+  across the two dates.
+- The sample set has **56** images, not 57 as CLAUDE.md says. The CSV agrees with 56.

@@ -8,6 +8,8 @@ from torchvision.transforms import Compose, Resize, CenterCrop, ToTensor, Interp
 
 import clip as clip_lib
 
+from src.common.config import IMAGE_DIR, IMG_LIST, TXT_LIST
+
 # Competition-style preprocessing: matches inference_local.py exactly
 preprocess = Compose([
     Resize(224, interpolation=InterpolationMode.BICUBIC),
@@ -20,8 +22,8 @@ def process_image(image_path):
     img = preprocess(Image.open(image_path).convert("RGB"))  # [3, 224, 224]
     return img.numpy()[np.newaxis, :]  # [1, 3, 224, 224]
 
-image_folder = "/mnt/rama_ml/data/lpcvc_track1_sample_data/images"
-img_list_csv = "/mnt/rama_ml/data/lpcvc_track1_sample_data/img_list.csv"
+image_folder = IMAGE_DIR   # paths come from src/common/config.py (LPCVC_DATA_DIR overrides)
+img_list_csv = IMG_LIST
 
 # Load images in img_list.csv row order — must match evaluate_track1() expectations
 df_img = pd.read_csv(img_list_csv)
@@ -34,8 +36,7 @@ print(f"First 3 filenames: {image_filenames[:3]}")  # Verify CSV order
 # Upload dataset
 print(qai_hub.upload_dataset({"image": input_image}))
 
-# TODO: Load txt CSV
-csv_path = "/mnt/rama_ml/data/lpcvc_track1_sample_data/txt_list.csv"
+csv_path = TXT_LIST
 df = pd.read_csv(csv_path)
 
 # Get unique text prompts in order from the second column, drop NaN

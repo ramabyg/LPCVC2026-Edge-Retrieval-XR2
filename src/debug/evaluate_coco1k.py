@@ -60,7 +60,8 @@ def load_karpathy_val(coco_json_path, image_root, max_images=1000):
 
     Args:
         coco_json_path: Path to dataset_coco.json (Karpathy splits).
-        image_root: Root directory containing val2017/ and train2017/ subdirs.
+        image_root: Root containing val2014/ + train2014/ (2014 release) or
+                    val2017/ + train2017/ (2017 release).
         max_images: Number of val images to use (standard: 1000).
 
     Returns:
@@ -82,34 +83,27 @@ def load_karpathy_val(coco_json_path, image_root, max_images=1000):
     img2txt = []
 
     for img_entry in val_images:
-        # Resolve image path: Karpathy filenames use COCO 2014 naming
-        # (e.g., COCO_val2014_000000XXXXX.jpg) but actual files on disk in
-        # val2017/train2017 are just the numeric ID (e.g., 000000XXXXX.jpg).
-        filepath_dir = img_entry.get("filepath", "val2017")
+        # Resolve image path. Karpathy entries use COCO 2014 naming
+        # (filepath=val2014, filename=COCO_val2014_000000XXXXX.jpg). Support both
+        # on-disk layouts:
+        #   2014 release: <root>/val2014/COCO_val2014_000000XXXXX.jpg  (used as-is)
+        #   2017 release: <root>/{val,train}2017/000000XXXXX.jpg      (same image IDs)
+        filepath_dir = img_entry.get("filepath") or "val2014"
         karpathy_filename = img_entry["filename"]
 
-        # Extract numeric ID from the Karpathy filename
-        # Handles: COCO_val2014_000000391895.jpg -> 000000391895.jpg
-        #          or just 000000391895.jpg
         match = re.search(r"(\d{12})\.jpg$", karpathy_filename)
-        if match:
-            actual_filename = match.group(1) + ".jpg"
-        else:
-            # Fallback: use filename as-is
-            actual_filename = karpathy_filename
+        numeric_filename = match.group(1) + ".jpg" if match else karpathy_filename
 
-        img_path = os.path.join(image_root, filepath_dir, actual_filename)
-
-        # Verify file exists; try alternate directory if not found
-        if not os.path.exists(img_path):
-            # Try the other common directory
-            alt_dir = "train2017" if filepath_dir == "val2017" else "val2017"
-            alt_path = os.path.join(image_root, alt_dir, actual_filename)
-            if os.path.exists(alt_path):
-                img_path = alt_path
-            else:
-                print(f"  WARNING: Image not found: {img_path} (skipping)")
-                continue
+        candidates = [
+            os.path.join(image_root, filepath_dir, karpathy_filename),
+            os.path.join(image_root, "val2017", numeric_filename),
+            os.path.join(image_root, "train2017", numeric_filename),
+            os.path.join(image_root, filepath_dir, numeric_filename),
+        ]
+        img_path = next((p for p in candidates if os.path.exists(p)), None)
+        if img_path is None:
+            print(f"  WARNING: Image not found: {candidates[0]} (skipping)")
+            continue
 
         image_paths.append(img_path)
 
