@@ -1,0 +1,15 @@
+# On-device results — ViT-B/16 int8-aimet
+# Device: Samsung Galaxy S22 (Family)
+# Datasets: image=d9em5ngv2  text=d7znj16y7
+# Latency budget: 35 ms combined
+
+  pair                           local R@10  device R@10   img ms   txt ms  total ms  verdict
+  ----------------------------------------------------------------------------------------
+  PyTorch FP32 (local)               0.8805            —        —        —         —
+  ONNX FP32 (local ORT)              0.8728            —        —        —         —
+  img=defscope txt=defscope          0.8610       FAILED        —        —         —  job failed
+  img=defscope txt=bestscope         0.8592       FAILED        —        —         —  job failed
+  img=addsoftmax txt=defscope        0.8589       FAILED        —        —         —  job failed
+  img=addsoftmax txt=bestscope       0.8496       FAILED        —        —         —  job failed
+
+  Job IDs

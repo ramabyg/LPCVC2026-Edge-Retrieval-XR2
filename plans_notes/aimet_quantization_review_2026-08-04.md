@@ -1368,3 +1368,112 @@ python src/platform/run_on_device.py --precision fp32
 Results are written to `profile_logs/aimet_pair_sweep_<stamp>.txt`. All four
 artifacts are already on disk; datasets `d91y6v3n9` / `d74j38p07` were verified
 live on 2026-08-11, so no re-upload is needed.
+
+---
+
+## DEVICE RUN 2026-08-12 — the sweep failed, root cause, and the first real
+## on-device INT8 numbers
+
+The prediction above ("all under FP32") is **falsified**. The scope-restricted
+AIMET build is 2.7x SLOWER than FP32 on the device.
+
+### Why every pair came back "job failed"
+
+The first sweep returned four identical `job failed` rows with no diagnosis. The
+compile jobs all *succeeded*; the profile and inference jobs then died on-device
+with
+
+    Failed to call QnnModel_composeGraphsFromDlc: MODEL_GRAPH_ERROR
+
+**Cause: a mixed float/int8 graph cannot be composed from a DLC on the HTP.**
+Every scope-restricted build is mixed by construction — `defscope` leaves 26
+LayerNormalization, 37 Add, 12 Softmax and 12 Sigmoid in float. FP32 (all float)
+and all-ops INT8 (all quantized) are both homogeneous, which is exactly why
+those two were the only builds that ever profiled.
+
+Ruled out along the way, image encoder on Galaxy S22:
+
+| build | runtime | result |
+|---|---|---|
+| `defscope` | `qnn_dlc` | MODEL_GRAPH_ERROR (`jp437xy25`) |
+| `defscope` + `default_graph_htp_precision=FLOAT16` | `qnn_dlc` | MODEL_GRAPH_ERROR (`jpv78z7rp`) |
+| `defscope`, per-channel MatMul folded to per-tensor | `qnn_dlc` | MODEL_GRAPH_ERROR (`jgnk4r6rg`) |
+| `defscope`, all per-channel weights folded | `qnn_dlc` | MODEL_GRAPH_ERROR (`jglldev8g`) |
+| `defscope` | **`qnn_context_binary`** | **56 ms — runs** (`jpeyq4685`) |
+| `clampallops` (all ops int8) | `qnn_dlc` | 21.26 ms (`jgo8xe8kp`) |
+
+AIMET's per-channel (`axis=1`) MatMul weight quantizers were the leading suspect
+and are **not** the cause — folding them to per-tensor changes nothing. The tool
+written for that test is kept at `src/local/fix_qdq_for_htp.py`.
+
+Fix: `--precision int8-aimet` now compiles to a QNN context binary
+(`run_on_device.py --aimet-runtime`, default `qnn_context_binary`). Job failures
+now carry the Hub message and job ID into the results table, so an unattended
+sweep records *why* a pair failed.
+
+### First working AIMET pair on device (`defscope`/`defscope`)
+
+| | local ORT | device |
+|---|---|---|
+| Recall@10 | 0.8610 | **0.8639** |
+| image latency | — | 56.16 ms |
+| text latency | — | 10.65 ms |
+| **total** | — | **66.81 ms — OVER the 35 ms budget** |
+
+Local and device Recall@10 agree to 0.003, so the quantized artifacts are sound;
+it is the *execution* that is unaffordable.
+
+### What this means
+
+| build | R@10 (device) | total ms |
+|---|---|---|
+| FP32 | 0.8805 | **25.14** |
+| AIMET INT8 `defscope`/`defscope` | 0.8639 | 66.81 |
+| all-ops INT8 (accuracy-dead) | — | ~21.3 image-only |
+
+The float islands that *rescue* accuracy are the same ones that destroy latency:
+each one forces a dequantize/requantize boundary, and there are ~75 of them per
+encoder. INT8 all-ops runs at 21.26 ms but scores ~0.01, so neither end of the
+scope axis is shippable.
+
+**FP32 at 0.8805 / 25.14 ms remains the best build by a wide margin**, and the
+remaining three pairs in the sweep differ from `defscope` only by moving Softmax
+or LayerNorm across the same boundary — they will not close a 32 ms gap. Running
+the full sweep is now documentation, not a decision. The live questions are
+FP16 (`--precision fp16`, homogeneous, HTP-native) and reducing the float-island
+*count* rather than the scope, not more scope permutations.
+
+---
+
+## W8A16 RE-TEST 2026-10-09 — v69 cannot build it; v73 runs it at 16 ms
+
+Prompted by the OpenVINO/NNCF CLIP recipe (`ModelType.TRANSFORMER` + SmoothQuant
+α=0.6 + fast bias correction, 300 Conceptual Captions pairs, Intel CPU). That
+recipe is our `defscope` plus SmoothQuant; its mixed float/int8 graph is cheap on
+a CPU but is exactly what costs 51–67 ms on the HTP. The homogeneous Qualcomm
+alternative is W8A16, which the 2026-03-17 run had written off as "XR2 Gen 2 has
+no INT16 activations". Hypothesis tested: that failure was the same DLC
+composition bug as the AIMET builds, not a hardware limit.
+
+**Result: hypothesis falsified — W8A16 genuinely does not build on Hexagon v69.**
+Image encoder, AI Hub quantize job `jpy843m8g` (W8 / A16, 56 sample images):
+
+| device | runtime | result |
+|---|---|---|
+| Galaxy S22 (v69) | `qnn_context_binary` | rejected — Hub no longer offers this runtime (now: onnx, precompiled_qnn_onnx, qnn_dlc, tflite) |
+| Galaxy S22 (v69) | `precompiled_qnn_onnx` | compile FAILED: "Conversion to context binary failed with exit code 14" (`j5wyd673g`) |
+| Galaxy S22 (v69) | `qnn_dlc` | compile OK, profile MODEL_GRAPH_ERROR (`j5wyd6l3g` / `jgzzxdzog`) |
+| **Galaxy S23 (v73)** | `qnn_dlc` | **runs — 16.06 ms** (`jpx07oqlp` / `jgod16jk5`) |
+
+The context-binary build fails offline at graph finalisation too, so this is op
+support on v69, not DLC packaging. Most likely culprit (unconfirmed): 16×16-bit
+activation×activation MatMul (attention QKᵀ, attn·V), which v73+ supports and
+v69 does not.
+
+Side finding: `qnn_context_binary` is gone from Hub, so the `int8-aimet` default
+(`--aimet-runtime qnn_context_binary`) will now be rejected at compile time;
+`precompiled_qnn_onnx` is the replacement, untested for the AIMET builds.
+
+Open lead for v69: W8A16 everywhere *except* the attention MatMuls (A8 on at
+least one input) via AIMET per-op bitwidth overrides — all-integer, no float
+islands, and avoids the op v69 rejects.

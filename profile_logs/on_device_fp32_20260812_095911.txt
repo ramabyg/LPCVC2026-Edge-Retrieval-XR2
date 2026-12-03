@@ -1,0 +1,45 @@
+# On-device results — ViT-B/16 fp32
+# Device: Samsung Galaxy S22 (Family)
+# Datasets: image=d9em5ngv2  text=d7znj16y7
+# Latency budget: 35 ms combined
+
+  pair                           local R@10  device R@10   img ms   txt ms  total ms  verdict
+  ----------------------------------------------------------------------------------------
+  PyTorch FP32 (local)               0.8805            —        —        —         —
+  ONNX FP32 (local ORT)              0.8728            —        —        —         —
+  ViT-B/16 fp32                           —       0.8805    20.16     4.99     25.14  PASS
+
+  Job IDs
+    ViT-B/16 fp32                  compile img=j5w4k993g txt=jp437ww85  profile img=jp36dmm3p txt=jgo8xvvqp
+
+
+=== Recall@10 ===
+Recall@10: 0.8805
+
+--- Image encoder profile ---
+  Estimated latency: 20.16 ms
+
+--- Text encoder profile ---
+  Estimated latency: 4.99 ms
+
+==================================================
+Model:        ViT-B/16  fp32
+Device:       Samsung Galaxy S22 (Family)
+Recall@10:    0.8805
+Latency:      20.16 + 4.99 = 25.14 ms  [PASS, budget 35 ms]
+Image compile job: j5w4k993g
+Text  compile job: jp437ww85
+Image profile job: jp36dmm3p
+Text  profile job: jgo8xvvqp
+==================================================
+
+# On-device results — ViT-B/16 fp32
+# Device: Samsung Galaxy S22 (Family)
+# Datasets: image=d9em5ngv2  text=d7znj16y7
+# Latency budget: 35 ms combined
+
+  pair                           local R@10  device R@10   img ms   txt ms  total ms  verdict
+  ----------------------------------------------------------------------------------------
+  PyTorch FP32 (local)               0.8805            —        —        —         —
+  ONNX FP32 (local ORT)              0.8728            —        —        —         —
+  ViT-B/16 fp32                           —       0.8805    20.16     4.99     25.14  PASS
