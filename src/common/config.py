@@ -23,6 +23,7 @@ import os
 # take the first that exists, so no invocation needs an env-var prefix on a
 # machine where the data sits in one of them.
 _SAMPLE_DATA_CANDIDATES = [
+    "/data/datasets/lpcvc_track1_sample_data",              # rama-forge laptop
     "/mnt/rama_ml/data/lpcvc_track1_sample_data",
     "/mnt/sandbox/ryara/datasets/lpcvc_track1_sample_data",
     r"C:\rama\projects\data\lpcvc_track1_sample_data",
@@ -44,10 +45,25 @@ IMG_LIST  = os.path.join(SAMPLE_DATA_DIR, "img_list.csv")
 TXT_LIST  = os.path.join(SAMPLE_DATA_DIR, "txt_list.csv")
 
 # ── Training datasets ─────────────────────────────────────────────────────────
-# COCO_DATA_DIR    = os.environ.get("LPCVC_COCO_DIR",     r"/mnt/sandbox/ryara/datasets/coco")
-# FLICKR30K_DIR    = os.environ.get("LPCVC_FLICKR30K_DIR", r"/mnt/sandbox/ryara/datasets/flickr30k")
-COCO_DATA_DIR    = os.environ.get("LPCVC_COCO_DIR",     r"C:\rama\projects\data\coco")
-FLICKR30K_DIR    = os.environ.get("LPCVC_FLICKR30K_DIR", r"C:\rama\projects\data\flickr30k")
+# Same rule as the sample dataset: env var wins, else first location that exists.
+_COCO_CANDIDATES = [
+    "/data/datasets/coco",                                   # rama-forge laptop
+    "/mnt/rama_ml/data/coco",
+    "/mnt/sandbox/ryara/datasets/coco",                      # GPU server
+    r"C:\rama\projects\data\coco",
+]
+_FLICKR30K_CANDIDATES = [
+    "/data/datasets/flickr30k",
+    "/mnt/rama_ml/data/flickr30k",
+    "/mnt/sandbox/ryara/datasets/flickr30k",
+    r"C:\rama\projects\data\flickr30k",
+]
+COCO_DATA_DIR = os.environ.get("LPCVC_COCO_DIR") or _first_existing(
+    _COCO_CANDIDATES, _COCO_CANDIDATES[0]
+)
+FLICKR30K_DIR = os.environ.get("LPCVC_FLICKR30K_DIR") or _first_existing(
+    _FLICKR30K_CANDIDATES, _FLICKR30K_CANDIDATES[0]
+)
 
 COCO_JSON         = os.path.join(COCO_DATA_DIR, "dataset_coco.json")
 FLICKR30K_JSON    = os.path.join(FLICKR30K_DIR, "dataset_flickr30k.json")

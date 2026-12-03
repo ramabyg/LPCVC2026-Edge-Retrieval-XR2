@@ -7,7 +7,9 @@
 #
 # The conda layer is only Python; every package is pinned by pip in
 # requirements.lock.txt (captured 2026-12-02 from the original machine).
-# Python must stay 3.10: AIMET 2.34 wheels are built for it.
+# Python stays 3.10 because the lock pins 3.10-era packages (e.g. numpy 1.23.1).
+# AIMET itself is cp310-abi3 and would run on newer Pythons.
+# No conda? Use uv instead — see plans_notes/laptop_migration_2026-12.md, step 2.
 #
 # To refresh the lock after adding packages:
 #   pip freeze --exclude-editable | grep -vE "file://" > requirements.lock.txt   (re-add header)
