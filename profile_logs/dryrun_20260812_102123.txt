@@ -1,0 +1,20 @@
+# On-device results — ViT-B/16 int8-aimet
+# Device: Samsung Galaxy S22 (Family)
+# Datasets: image=d9em5ngv2  text=d7znj16y7
+# Latency budget: 35 ms combined
+
+  pair                           local R@10  device R@10   img ms   txt ms  total ms  verdict
+  ----------------------------------------------------------------------------------------
+  PyTorch FP32 (local)               0.8805            —        —        —         —
+  ONNX FP32 (local ORT)              0.8728            —        —        —         —
+  img=defscope txt=defscope          0.8610       0.0000    10.00     4.00     14.00  PASS
+  img=defscope txt=bestscope         0.8592       0.0000    11.00     4.00     15.00  PASS
+  img=addsoftmax txt=defscope        0.8589       0.0000    12.00     4.00     16.00  PASS
+  img=addsoftmax txt=bestscope       0.8496       0.0000    13.00     4.00     17.00  PASS
+  failure-path check                      —       FAILED        —        —         —  job failed
+
+  Job IDs
+    img=defscope txt=defscope      compile img=jDRY txt=jDRY  profile img=jDRY txt=jDRY
+    img=defscope txt=bestscope     compile img=jDRY txt=jDRY  profile img=jDRY txt=jDRY
+    img=addsoftmax txt=defscope    compile img=jDRY txt=jDRY  profile img=jDRY txt=jDRY
+    img=addsoftmax txt=bestscope   compile img=jDRY txt=jDRY  profile img=jDRY txt=jDRY

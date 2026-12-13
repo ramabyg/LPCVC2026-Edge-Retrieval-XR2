@@ -1,0 +1,13 @@
+# On-device results — ViT-B/16 w8a16
+# Device: Samsung Galaxy S23 (Family)
+# Datasets: image=d7mgrjpl7  text=d9ke4jdd9
+# Latency budget: 35 ms combined
+
+  pair                           local R@10  device R@10   img ms   txt ms  total ms  verdict
+  ----------------------------------------------------------------------------------------
+  PyTorch FP32 (local)               0.8805            —        —        —         —
+  ONNX FP32 (local ORT)              0.8728            —        —        —         —
+  ViT-B/16 w8a16                          —       0.1955    14.60     4.62     19.22  PASS
+
+  Job IDs
+    ViT-B/16 w8a16                 compile img=jp3yv9ymg txt=jg96jm6mg  profile img=jp1ryjrn5 txt=jgdje3j6g

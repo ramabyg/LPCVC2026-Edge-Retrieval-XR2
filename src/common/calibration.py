@@ -74,16 +74,14 @@ def load_calibration_data(encoder, source="sample", n_samples=None):
         texts = []
         for img in train_images:
             if source == "coco":
-                # Images on disk use COCO 2017 numeric filename; cocoid gives the numeric ID.
-                # Check train2017/ first, then val2017/.
+                # Karpathy layout first (train2014/COCO_train2014_<id>.jpg, as named in
+                # the JSON), then the COCO 2017 layout (train2017/<id:012d>.jpg).
                 cocoid = img.get("cocoid", img.get("imgid", 0))
                 fname = f"{cocoid:012d}.jpg"
-                for subdir in ("train2017", "val2017"):
-                    candidate = os.path.join(img_dir, subdir, fname)
-                    if os.path.exists(candidate):
-                        img_path = candidate
-                        break
-                else:
+                candidates = [os.path.join(img_dir, img.get("filepath", ""), img.get("filename", ""))]
+                candidates += [os.path.join(img_dir, d, fname) for d in ("train2017", "val2017")]
+                img_path = next((c for c in candidates if os.path.isfile(c)), None)
+                if img_path is None:
                     continue  # image not found on disk — skip
             else:
                 # Flickr30k: FLICKR30K_IMG_DIR already points to the images/ subdirectory.
@@ -105,6 +103,11 @@ def load_calibration_data(encoder, source="sample", n_samples=None):
         texts     = texts[:n_samples]
 
     print(f"  Calibration: source={source}  images={len(img_paths)}  texts={len(texts)}")
+    if not img_paths:
+        raise RuntimeError(
+            f"No calibration samples found for source={source!r} — check the dataset "
+            "paths in src/common/config.py (or set LPCVC_CALIB_SOURCE=sample)."
+        )
 
     # ------------------------------------------------------------------
     # Build encoder-specific payload

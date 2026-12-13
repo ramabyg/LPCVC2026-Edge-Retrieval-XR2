@@ -1,0 +1,10 @@
+# On-device results — ViT-B/16 w8a16, text encoder exported with --attn-mask-clamp -25
+# Device: Samsung Galaxy S23 (Family)
+# Datasets: image=d7mgrjpl7  text=d9ke4jdd9   calibration: coco, 500 samples
+# Image embeddings reused from the w8a16 run (inference j57q04qnp, 14.60 ms)
+
+  pair                               device R@10   img ms   txt ms  total ms
+  W8A16 img + W8A16 maskclamp txt         0.8817    14.60     3.40     18.00
+  cos(W8A16-clamp text, FP16 text): mean 0.999  min 0.995
+
+  Job IDs (text): optimize=jp1ryj0n5 quantize=j57q04zqp compile=jprz80qv5 profile=jp220w6xp inference=jpy9rxwr5

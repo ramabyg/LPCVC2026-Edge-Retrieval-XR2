@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLIP INT8 on Hexagon</title>
+<meta name="claude:search" content="An explainer comparing one CLIP ViT-B/16 transformer block in its FP32 build and its AIMET INT8 build, showing which ops really run in int8 and where float-to-int8 conversions sit. Includes a device time breakdown, on-device latency and Recall@10 for FP32, FP16, INT8 and W8A16 builds, and a short guide to the Hexagon Tensor Processor. Black and white with mint marking int8.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b0b0b);--ink:light-dark(#0b0b0b,#f2f2f2);--mute:light-dark(#555,#a8a8a8);--line:light-dark(#0b0b0b,#e8e8e8);--soft:light-dark(#f1f1f1,#1a1a1a);--mint:#b8f5d0;--mint-ink:#0b0b0b;--panel:light-dark(#fff,#141414)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:700;line-height:1.05;margin:0}
+h1{font-size:clamp(34px,5.4vw,52px);max-width:16ch}
+h2{font-size:clamp(26px,3.6vw,36px);margin-bottom:14px}
+h3{font-size:19px;margin-bottom:6px}
+p{max-width:68ch;margin:0 0 12px}
+.band{padding-block:clamp(28px,4vw,60px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.mint{background:var(--mint);color:var(--mint-ink)}
+.soft{background:var(--soft)}
+nav{display:flex;gap:18px;flex-wrap:wrap;font-size:15px;margin-top:22px}
+nav a{color:inherit}
+.lead{font-size:18px;margin-top:14px}
+.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,4vw,48px);align-items:start}
+@media(max-width:900px){.hero{grid-template-columns:minmax(0,1fr)}}
+.figs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px;margin-top:22px;background:var(--mint-ink);border:2px solid var(--mint-ink)}
+.fig{background:var(--mint);padding:12px 14px}
+.fig b{display:block;font:700 clamp(26px,3.4vw,34px)/1 "Space Grotesk",sans-serif}
+.fig span{font-size:14px}
+/* block diagram */
+.blk{border:2px solid var(--line);background:var(--panel)}
+.bh,.br{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,.8fr) minmax(0,1.6fr);align-items:center}
+.bh{border-bottom:2px solid var(--line);font:600 14px/1.25 Inter,sans-serif}
+.bh div{padding:10px}
+.bh div+div{border-left:1px solid var(--line)}
+.br{border-bottom:1px solid color-mix(in srgb,var(--line) 25%,transparent)}
+.br>div{padding:7px 10px}
+.br>div+div{border-left:1px solid color-mix(in srgb,var(--line) 25%,transparent);align-self:stretch;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.sec{background:var(--soft);font:600 13px Inter;padding:6px 10px;border-bottom:1px solid color-mix(in srgb,var(--line) 25%,transparent)}
+.role{font-size:15px;line-height:1.25}
+.role small{display:block;color:var(--mute);font-size:13px}
+.op{border:1.5px solid var(--line);border-radius:4px;padding:3px 8px;font:600 13px Inter;white-space:nowrap}
+.op.f{background:var(--panel)}
+.op.i{background:var(--mint);color:var(--mint-ink);border-color:var(--mint-ink)}
+.op.m{background:linear-gradient(90deg,var(--mint) 50%,var(--panel) 50%);color:var(--ink)}
+.chip{font:600 13px Inter;padding:1px 6px;border-radius:10px;border:1px solid var(--line)}
+.chip.i{background:var(--mint);color:var(--mint-ink);border-color:var(--mint-ink)}
+.q{display:inline-grid;place-items:center;width:22px;height:22px;background:var(--ink);color:var(--bg);font:700 12px Inter;transform:rotate(45deg)}
+.q span{transform:rotate(-45deg)}
+.arrow{color:var(--mute);font-size:13px}
+.key{display:flex;flex-wrap:wrap;gap:14px;font-size:14px;margin:14px 0 0;align-items:center}
+.key>span{display:inline-flex;gap:6px;align-items:center}
+figcaption{font-size:14px;color:var(--mute);margin-top:10px;max-width:80ch}
+/* bars */
+.bars{display:grid;gap:12px;margin-top:8px}
+.bar{display:grid;grid-template-columns:minmax(0,11em) minmax(0,1fr);gap:12px;align-items:center}
+.bar .lbl{font-size:15px;line-height:1.25}
+.bar .lbl small{display:block;color:var(--mute);font-size:13px}
+.track{display:flex;height:34px;align-items:stretch}
+.seg{display:flex;align-items:center;justify-content:center;font:600 13px Inter;overflow:hidden;white-space:nowrap;border-right:2px solid var(--bg)}
+.seg.c{background:var(--ink);color:var(--bg)}
+.seg.mm{background:var(--mint);color:var(--mint-ink)}
+.seg.ln{background:color-mix(in srgb,var(--ink) 55%,var(--bg));color:var(--bg)}
+.seg.ew{background:color-mix(in srgb,var(--ink) 30%,var(--bg));color:var(--ink)}
+.seg.o{background:color-mix(in srgb,var(--ink) 12%,var(--bg));color:var(--ink)}
+.tot{font:700 15px "Space Grotesk",sans-serif;padding-left:8px;align-self:center;white-space:nowrap}
+.res .track{height:30px}
+.res .fill{background:var(--ink)}
+.res .fill.best{background:var(--mint);border:2px solid var(--mint-ink)}
+.res .fill.fail{background:repeating-linear-gradient(45deg,var(--soft) 0 6px,transparent 6px 12px);border:1px dashed var(--line)}
+.budget{position:relative}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:clamp(18px,3vw,36px)}
+.big{font:700 clamp(30px,4vw,44px)/1 "Space Grotesk",sans-serif;display:block;margin-bottom:4px}
+svg{max-width:100%;height:auto;display:block}
+pre{background:var(--soft);padding:14px;font-size:14px;line-height:1.5;margin:0;overflow-x:auto}
+.cmd{position:relative;margin-top:10px}
+.cmd button{position:absolute;top:8px;right:8px;min-height:36px;min-width:64px;font:600 14px Inter;background:var(--ink);color:var(--bg);border:0;padding:6px 12px;cursor:pointer}
+.cmd button:focus-visible{outline:3px solid var(--mint);outline-offset:2px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid color-mix(in srgb,var(--line) 30%,transparent)}
+th{font-weight:600}
+.scroll{overflow-x:auto}
+footer{font-size:14px;color:var(--mute)}
+@media(max-width:600px){
+ .bh,.br{grid-template-columns:minmax(0,1.1fr) minmax(0,.7fr) minmax(0,1.5fr)}
+ .op{white-space:normal}
+ .bar{grid-template-columns:minmax(0,1fr)}
+ table{font-size:13px}
+}
+</style>
+</head>
+<body>
+
+<section class="band mint">
+ <div class="wrap hero">
+  <div>
+   <h1>Our INT8 image encoder was mostly float</h1>
+   <p class="lead">The AIMET build keeps accuracy (0.8756 Recall@10) by leaving LayerNorm, Softmax and the residual adds in float. Those float ops sit between the matmuls, so the data keeps converting between float and int8. On the Galaxy S22 that build is 2.5× slower than FP32.</p>
+   <div class="figs">
+    <div class="fig"><b>21.0 ms</b><span>FP32 and FP16 builds, image + text</span></div>
+    <div class="fig"><b>51.6 ms</b><span>best INT8 build (AIMET), image + text</span></div>
+    <div class="fig"><b>1 of 6</b><span>matmuls per block fully in int8</span></div>
+    <div class="fig"><b>39%</b><span>of INT8 image time spent only converting</span></div>
+   </div>
+   <nav class="scroll"><a href="#block">One block</a><a href="#time">Where time goes</a><a href="#results">All builds</a><a href="#htp">What the HTP is</a><a href="#explore">Explore it</a></nav>
+  </div>
+  <figure id="block" style="margin:0">
+   <div class="blk" role="img" aria-label="One ViT-B/16 transformer block. In the FP32 build every op runs in float. In the INT8 build only the attention output projection has int8 inputs and int8 weights; most matmuls receive float activations, and six quantize points convert outputs back to int8.">
+    <div class="bh"><div>Op in block 1 of 12</div><div>FP32 build</div><div>INT8 build (AIMET, defscope)</div></div>
+    <div id="rows"></div>
+   </div>
+   <div class="key">
+    <span><span class="op i">op</span> int8 in, int8 weight</span>
+    <span><span class="op m">op</span> partly int8</span>
+    <span><span class="op f">op</span> runs in float</span>
+    <span><span class="chip i">i8</span><span class="chip">fp</span> input arrives as</span>
+    <span><span class="q"><span>Q</span></span> output rounded to int8</span>
+   </div>
+   <figcaption>Read straight from <code>exported_onnx/image_encoder_int8_aimet_defscope.onnx</code>, transformer block 1. An op runs in int8 only if its activation input comes out of a DequantizeLinear. The block has 30 quantize points: 4 on weights, 6 on op outputs, and 20 on reshapes and transposes that only move data.</figcaption>
+  </figure>
+ </div>
+</section>
+
+<section class="band" id="time">
+ <div class="wrap">
+  <h2>Where the image encoder's time goes</h2>
+  <p>Device time for the image encoder on the Galaxy S22, split by layer type. The split uses the per-layer cycle counts in each AI Hub profile, scaled to the measured total.</p>
+  <div class="bars" id="split"></div>
+  <div class="key" id="splitkey"></div>
+  <figcaption>Profiles: FP32 <code>j5m1rz975</code>, FP16 <code>jpy9rxk05</code>, INT8 <code>jpeyq4685</code>. In the float builds the compiler fuses Softmax into the attention matmul, so it has no bar of its own. The INT8 build compiles to 728 layers against 401 for FP32. Its matmuls take 14.6 ms against 9.5 ms because they run in float, after their int8 weights are dequantized. A further 21.9 ms is spent only converting tensors between float and int8.</figcaption>
+ </div>
+</section>
+
+<section class="band soft" id="results">
+ <div class="wrap">
+  <h2>Every build on device</h2>
+  <p>Image + text encoder latency. On the S22, FP32 and FP16 compile to the same 401-layer graph and run at the same speed: the HTP has no FP32 arithmetic, so the "FP32" build was already running in FP16. On the S23, W8A16 matches float accuracy once the text mask is clamped, but it is still 0.9 ms slower than FP32. Its image encoder takes 14.60 ms against 13.30 ms.</p>
+  <div class="bars res" id="res"></div>
+  <figcaption>The dashed line marks the old 35 ms competition budget. Recall@10 is on the 57-image sample set, where one image is worth about 0.018, so differences under 0.02 are noise. S22 FP32: 3 Dec 2026. AIMET INT8: 12 Aug 2026 sweep. S22 W8A16: 9 Oct 2026 (compiles, then fails at runtime). FP16 and every S23 row: 13 Dec 2026. The raw text export keeps CLIP's −inf causal mask; its W8A16 image encoder is fine (0.8805 when paired with float text), and its text embeddings collapse.</figcaption>
+ </div>
+</section>
+
+<section class="band" id="htp">
+ <div class="wrap">
+  <h2>What the HTP is</h2>
+  <div class="cols">
+   <div>
+    <p><b>HTP is the Hexagon Tensor Processor</b>, the matrix engine inside the Hexagon NPU on Snapdragon chips. It is also the name of the QNN backend that compiles models for it. Every layer of every build here ran on it ("NPU" in the AI Hub profile).</p>
+    <p>The Hexagon NPU has three kinds of compute: scalar cores for control, wide HVX vector units for elementwise work, and the tensor unit for large matmuls and convolutions. The tensor unit works on int8 and int16 fixed point, and on FP16 from Hexagon v69 onward. It has no FP32 path.</p>
+    <p>The Galaxy S22 is Hexagon <b>v69</b> (Snapdragon 8 Gen 1). The Galaxy S23 is <b>v73</b> (Snapdragon 8 Gen 2), which adds 16-bit × 16-bit activation matmuls. That is why W8A16 runs on the S23 and fails to build on the S22.</p>
+   </div>
+   <figure style="margin:0">
+    <svg viewBox="0 0 520 330" role="img" aria-label="Int8 pays off only when data stays int8 from one op to the next. Each float island adds a dequantize and a quantize pass over the whole tensor.">
+     <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+     <g font-family="Inter,sans-serif" font-size="13" fill="currentColor">
+      <text x="0" y="18" font-weight="600">All-integer graph (what int8 is designed for)</text>
+      <g stroke="currentColor" stroke-width="1.5">
+       <rect x="0" y="34" width="110" height="40" fill="#b8f5d0"/><rect x="200" y="34" width="110" height="40" fill="#b8f5d0"/><rect x="400" y="34" width="110" height="40" fill="#b8f5d0"/>
+       <line x1="110" y1="54" x2="198" y2="54" marker-end="url(#ah)"/><line x1="310" y1="54" x2="398" y2="54" marker-end="url(#ah)"/>
+      </g>
+      <g fill="#0b0b0b" text-anchor="middle"><text x="55" y="59">MatMul</text><text x="255" y="59">Add</text><text x="455" y="59">MatMul</text></g>
+      <g text-anchor="middle"><text x="155" y="46">int8</text><text x="355" y="46">int8</text></g>
+      <text x="0" y="100" fill="currentColor" opacity=".75">One byte per value moves between ops; nothing to convert.</text>
+
+      <text x="0" y="148" font-weight="600">Our scope-restricted INT8 graph</text>
+      <g stroke="currentColor" stroke-width="1.5">
+       <rect x="0" y="164" width="96" height="40" fill="#b8f5d0"/>
+       <rect x="212" y="164" width="96" height="40" fill="none"/>
+       <rect x="424" y="164" width="96" height="40" fill="none"/>
+       <line x1="96" y1="184" x2="120" y2="184"/><line x1="142" y1="184" x2="166" y2="184"/><line x1="188" y1="184" x2="210" y2="184" marker-end="url(#ah)"/>
+       <line x1="308" y1="184" x2="332" y2="184"/><line x1="354" y1="184" x2="378" y2="184"/><line x1="400" y1="184" x2="422" y2="184" marker-end="url(#ah)"/>
+      </g>
+      <g fill="currentColor"><rect x="121" y="174" width="20" height="20" transform="rotate(45 131 184)"/><rect x="167" y="174" width="20" height="20" transform="rotate(45 177 184)"/><rect x="333" y="174" width="20" height="20" transform="rotate(45 343 184)"/><rect x="379" y="174" width="20" height="20" transform="rotate(45 389 184)"/></g>
+      <g text-anchor="middle" font-size="12" font-weight="600" fill="var(--bg,#fff)"><text x="131" y="188">Q</text><text x="177" y="188">DQ</text><text x="343" y="188">Q</text><text x="389" y="188">DQ</text></g>
+      <g text-anchor="middle"><text x="48" y="189" fill="#0b0b0b">Gemm</text><text x="260" y="189">LayerNorm</text><text x="472" y="189">MatMul</text></g>
+      <g text-anchor="middle" font-size="12"><text x="260" y="226">float island</text><text x="472" y="226">float activations</text></g>
+      <text x="0" y="262" opacity=".75">Every Q and DQ is its own layer: it reads the whole tensor,</text>
+      <text x="0" y="280" opacity=".75">rescales it, and writes it back. The ops between them still</text>
+      <text x="0" y="298" opacity=".75">run in float, so int8 saves nothing there either.</text>
+     </g>
+    </svg>
+    <figcaption>Int8 is fast only when data stays int8 from one op to the next. Each float island adds a dequantize pass and a quantize pass over the whole tensor.</figcaption>
+   </figure>
+  </div>
+  <h3 style="margin-top:28px">Why W8A16 is the interesting option</h3>
+  <p>The residual stream in this ViT carries outliers near ±400 while typical values are near ±1. An 8-bit grid over that range has a step of about 2.6, so normal values collapse to one or two levels, which is why quantizing the adds or LayerNorm destroyed accuracy. A 16-bit grid over the same range has a step near 0.01. With 16-bit activations every op can stay integer, so there are no float islands and no conversions between ops.</p>
+  <p>On the S23 it works for accuracy: 0.8817 Recall@10, once the text encoder's −inf attention mask is clamped to −25. Left as −inf, that mask wrecks the text encoder even at 16 bits. It does not win on speed. 16-bit activations take as many bytes as FP16 ones; only the weights shrink. On this model W8A16 lands within a millisecond of float.</p>
+ </div>
+</section>
+
+<section class="band soft" id="explore">
+ <div class="wrap">
+  <h2>Explore the graphs yourself</h2>
+  <p>The full encoders are 330 MB and about 1,200 nodes. A transformer is 12 identical blocks, so read one: the sliced files below open instantly in Netron. Open both in two browser tabs and follow the same op down each.</p>
+  <div class="cmd"><button type="button" data-c="c1">Copy</button><pre id="c1">cd /data/projects/LPCVC2026-Edge-Retrieval-XR2
+# one complete block (attention + MLP), FP32 and INT8
+netron -p 8081 diagnostics/image_encoder_block3.onnx &amp;
+netron -p 8082 diagnostics/image_encoder_int8_aimet_defscope_block3.onnx &amp;
+
+# per-op verdict for the whole model: int8 or float?
+python diagnostics/trace_precision.py exported_onnx/image_encoder_int8_aimet_defscope.onnx
+
+# the data behind the block diagram above
+python diagnostics/block_precision_json.py diagnostics/image_encoder_int8_aimet_defscope_block3.onnx</pre></div>
+  <h3 style="margin-top:24px">How to read a QDQ graph in Netron</h3>
+  <div class="scroll"><table>
+   <thead><tr><th>You see</th><th>It means</th></tr></thead>
+   <tbody>
+    <tr><td>QuantizeLinear → DequantizeLinear on an edge</td><td>The only stretch where the tensor is int8. Everything else in the file is float32.</td></tr>
+    <tr><td>An op fed by DequantizeLinear</td><td>The compiler can run that op in int8.</td></tr>
+    <tr><td>An op fed by LayerNormalization, Softmax or Add directly</td><td>That op runs in float, even if its weight has a Q/DQ pair.</td></tr>
+    <tr><td>A Q/DQ pair whose input is an initializer</td><td>A quantized weight, stored as float in the ONNX file. That is why the INT8 file is as large as the FP32 one.</td></tr>
+   </tbody>
+  </table></div>
+ </div>
+</section>
+
+<footer class="band"><div class="wrap">ViT-B/16 CLIP, LPCVC 2026 Track 1 project. Device: Samsung Galaxy S22 (Hexagon v69) unless marked. Sources: <code>profile_logs/</code>, <code>plans_notes/aimet_quantization_review_2026-08-04.md</code>.</div></footer>
+
+<script>
+{
+const R=[
+ ['sec','Attention half'],
+ ['LayerNorm','ln_1','LayerNorm',[],'f',0],
+ ['QKV projection','MatMul + bias, 768→2304','MatMul',['fp','w8'],'f',1],
+ ['Scale Q and K','2 × Mul','Mul',['i8'],'i',0],
+ ['Scores Q·Kᵀ','MatMul','MatMul',['fp','fp'],'f',1],
+ ['Softmax','','Softmax',['i8'],'i',0],
+ ['Weights · V','MatMul','MatMul',['fp','i8'],'m',1],
+ ['Output projection','Gemm, 768→768','Gemm',['i8','w8'],'i',1],
+ ['Residual add','','Add',['fp','i8'],'m',0],
+ ['sec','MLP half'],
+ ['LayerNorm','ln_2','LayerNorm',[],'f',0],
+ ['fc1','MatMul + bias, 768→3072','MatMul',['fp','w8'],'f',1],
+ ['QuickGELU','Mul, Sigmoid, Mul','GELU',['i8'],'m',0],
+ ['fc2','MatMul + bias, 3072→768','MatMul',['fp','w8'],'f',1],
+ ['Residual add','','Add',['fp','i8'],'m',0],
+];
+const chip=k=>k==='w8'?'<span class="chip i">w i8</span>':k==='i8'?'<span class="chip i">i8</span>':'<span class="chip">fp</span>';
+document.getElementById('rows').innerHTML=R.map(r=>r[0]==='sec'?`<div class="sec">${r[1]}</div>`:
+ `<div class="br"><div class="role">${r[0]}${r[1]?`<small>${r[1]}</small>`:''}</div>
+ <div><span class="op f">${r[2]}</span></div>
+ <div>${(r[3].length?r[3]:['fp']).map(chip).join('')}<span class="arrow">→</span><span class="op ${r[4]}">${r[2]}</span>${r[5]?'<span class="arrow">→</span><span class="q"><span>Q</span></span>':''}</div></div>`).join('');
+
+const S={fp32:{movement:1.24,elementwise:4.61,matmul:9.46,layernorm:1.39},
+ fp16:{movement:1.24,elementwise:4.56,matmul:9.43,layernorm:1.39},
+ int8:{convert:21.92,matmul:14.61,elementwise:10.99,layernorm:5.73,softmax:1.77,movement:0.91}};
+const C=[['convert','Convert float ↔ int8','c'],['matmul','MatMul / Gemm / attention','mm'],['layernorm','LayerNorm','ln'],['elementwise','Add, Mul, Sigmoid','ew'],['softmax','Softmax','o'],['movement','Reshape, transpose','o']];
+const T=[['fp32','FP32 build','16.70 ms'],['fp16','FP16 build','16.61 ms'],['int8','INT8 AIMET defscope','55.93 ms']];
+const max=56;
+document.getElementById('split').innerHTML=T.map(([k,l,t])=>`<div class="bar"><div class="lbl">${l}<small>image encoder, S22</small></div><div class="track">${C.filter(c=>S[k][c[0]]).map(c=>{const v=S[k][c[0]];return `<div class="seg ${c[2]}" style="width:${v/max*88}%" title="${c[1]}: ${v.toFixed(2)} ms">${v>=3?v.toFixed(1):''}</div>`}).join('')}<span class="tot">${t}</span></div></div>`).join('');
+document.getElementById('splitkey').innerHTML=C.filter(c=>c[0]!=='softmax').map(c=>`<span><span class="seg ${c[2]}" style="width:22px;height:16px;display:inline-block"></span>${c[1]}</span>`).join('')+'<span>Softmax shares the lightest shade</span>';
+
+const B=[
+ ['sec','Galaxy S22 · Hexagon v69'],
+ ['FP32','image + text',21.09,'0.8805','best'],
+ ['FP16','image + text',21.00,'0.8805','best'],
+ ['INT8 addsoftmax / bestscope','AIMET',51.60,'0.8756',''],
+ ['INT8 addsoftmax / defscope','AIMET',54.95,'0.8637',''],
+ ['INT8 defscope / bestscope','AIMET',63.12,'0.8704',''],
+ ['INT8 defscope / defscope','AIMET',66.53,'0.8639',''],
+ ['W8A16','AI Hub quantizer',null,'—','fail'],
+ ['sec','Galaxy S23 · Hexagon v73'],
+ ['FP32','image + text',17.06,'0.8805','best'],
+ ['W8A16, mask clamped','AI Hub quantizer',18.00,'0.8817',''],
+ ['W8A16, raw text export','AI Hub quantizer',19.22,'0.1955',''],
+];
+const M=70;
+document.getElementById('res').innerHTML=B.map(([n,d,ms,r,c])=>n==='sec'?`<h3 style="margin:14px 0 0">${d}</h3>`:`<div class="bar"><div class="lbl">${n}<small>${d}</small></div><div class="track budget">${ms==null?`<div class="fill fail" style="width:30%"></div><span class="tot">${c==='fail'?'does not build on v69':'pending'}</span>`:`<div class="fill ${c}" style="width:${ms/M*80}%"></div><span class="tot">${ms.toFixed(2)} ms · R@10 ${r}</span>`}<span style="position:absolute;left:${35/M*80}%;top:-4px;bottom:-4px;border-left:2px dashed var(--ink)" aria-hidden="true"></span></div></div>`).join('');
+
+for(const b of document.querySelectorAll('.cmd button'))b.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(document.getElementById(b.dataset.c).textContent);b.textContent='Copied'}catch(e){b.textContent='Select text'}setTimeout(()=>b.textContent='Copy',1600)});
+}
+</script>
+</body>
+</html>
