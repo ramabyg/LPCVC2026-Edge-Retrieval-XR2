@@ -10,6 +10,9 @@ Usage:
     python run_on_device.py --precision int8-compile            # ViT-B/16 INT8 (compile-time)
     python run_on_device.py --precision int8-hub                # ViT-B/16 INT8 (QAI Hub quantizer, W8A8)
     python run_on_device.py --precision w8a16                   # ViT-B/16 W8A16 (QAI Hub quantizer)
+    # int8-compile / int8-hub / w8a16 use text_encoder_maskclamp.onnx — export it first:
+    #   python src/platform/export_onnx.py --encoder text --attn-mask-clamp -25
+    # W8A16 needs Hexagon v73+: add --device "Samsung Galaxy S23 (Family)"
     python run_on_device.py --precision int8-local              # ViT-B/16 INT8 (local QDQ)
     python run_on_device.py --model ViT-L/14                    # ViT-L/14 FP32
     python run_on_device.py --image-dataset-id dXXX --text-dataset-id dXXX  # custom datasets
@@ -208,6 +211,20 @@ if args.precision == "int8-aimet":
 else:
     IMAGE_ONNX_PATH = os.path.join(ONNX_DIR, f"image_encoder{slug}{int8_suffix}.onnx")
     TEXT_ONNX_PATH  = os.path.join(ONNX_DIR, f"text_encoder{slug}{int8_suffix}.onnx")
+
+# Modes where AI Hub quantizes activations need the text encoder exported with a
+# finite causal mask. CLIP's -inf mask entries wreck the activation range: W8A16 on
+# S23 scored 0.1955 with the raw export and 0.8817 with --attn-mask-clamp -25
+# (2026-12-13). The clamp itself is accuracy-neutral in float (0.8728 either way).
+MASK_CLAMP_MODES = {"int8-compile", "int8-hub", "w8a16"}
+if args.precision in MASK_CLAMP_MODES:
+    TEXT_ONNX_PATH = os.path.join(ONNX_DIR, f"text_encoder{slug}_maskclamp.onnx")
+    if not os.path.exists(TEXT_ONNX_PATH):
+        sys.exit(
+            f"{TEXT_ONNX_PATH} not found. --precision {args.precision} needs a mask-clamped "
+            f"text export:\n  python src/platform/export_onnx.py --model {args.model} "
+            "--encoder text --attn-mask-clamp -25"
+        )
 
 if args.sweep_pairs and args.precision != "int8-aimet":
     print("--sweep-pairs only applies to --precision int8-aimet")

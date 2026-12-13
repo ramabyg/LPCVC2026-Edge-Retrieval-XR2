@@ -1477,3 +1477,52 @@ Side finding: `qnn_context_binary` is gone from Hub, so the `int8-aimet` default
 Open lead for v69: W8A16 everywhere *except* the attention MatMuls (A8 on at
 least one input) via AIMET per-op bitwidth overrides — all-integer, no float
 islands, and avoids the op v69 rejects.
+
+---
+
+## 2026-12-13 — FP16 on S22, W8A16 on S23, and where the INT8 time goes
+
+**FP16 = FP32 on the HTP.** `--precision fp16` on Galaxy S22: R@10 0.8805, 16.61 + 4.39 = 21.00 ms
+(FP32 3 Dec: 16.70 + 4.39 = 21.09 ms). Both compile to the same 401 NPU layers with matching
+per-layer cycles. The HTP has no FP32 arithmetic, so the "FP32" build already ran in FP16.
+Log: `profile_logs/on_device_fp16_20261213_000725.txt`.
+
+**INT8 time breakdown (image encoder, S22, per-layer cycles scaled to the measured total).**
+
+| layer kind | FP32 (j5m1rz975) | INT8 defscope (jpeyq4685) |
+|---|---|---|
+| float↔int8 convert (Q/DQ, `*_q`, `*_dq`) | — | 21.92 ms |
+| MatMul / Gemm / attention | 9.46 | 14.61 |
+| Add / Mul / Sigmoid | 4.61 | 10.99 |
+| LayerNorm | 1.39 | 5.73 |
+| Softmax | fused | 1.77 |
+| data movement | 1.24 | 0.91 |
+| **total** | **16.70** (401 layers) | **55.93** (728 layers) |
+
+39% of INT8 time is pure conversion, and the matmuls themselves are slower because most of
+them run on float activations. Block 1 of the image encoder has 6 GEMM-class ops; only the
+attention output projection gets int8 activations and int8 weights. Of the block's 30
+quantizers, 4 are weights, 6 are compute outputs, and 20 sit on Reshape/Transpose/Gather.
+Tools: `diagnostics/block_precision_json.py`, `diagnostics/slice_one_block.py <onnx> 3`.
+
+**W8A16 on S23 (v73) — accuracy solved, no speed win.**
+
+| build (S23) | R@10 | img ms | txt ms | total |
+|---|---|---|---|---|
+| FP32 | 0.8805 | 13.30 | 3.76 | 17.06 |
+| W8A16, raw text export | 0.1955 | 14.60 | 4.62 | 19.22 |
+| W8A16, text `--attn-mask-clamp -25` | **0.8817** | 14.60 | 3.40 | 18.00 |
+
+Cross-pairing the on-device embeddings isolated the failure to the text encoder: W8A16 image +
+FP16 text = 0.8805, FP16 image + W8A16 text = 0.1836, image cosine vs FP16 0.999. The −inf
+causal mask breaks 16-bit quantization; clamping it to −25 gives text cosine 0.999. The
+October "W8A16 runs at 16 ms" result was against S22 FP32; against S23 FP32 W8A16 is
+0.9 ms slower. Logs: `profile_logs/on_device_w8a16_*`, `on_device_fp32_*` (S23),
+`on_device_w8a16_maskclamp_text_20261213.txt`.
+
+Also fixed: `src/common/calibration.py` silently found 0 COCO images on rama-forge (it only
+knew the COCO 2017 file names; this machine has the Karpathy 2014 layout). It now reads
+`filepath/filename` from the Karpathy JSON and raises if calibration is empty.
+
+**Open:** `run_on_device.py --precision w8a16` still uploads the unclamped text export —
+point it at `text_encoder_maskclamp.onnx`.

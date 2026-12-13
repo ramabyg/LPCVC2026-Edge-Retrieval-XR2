@@ -1,0 +1,13 @@
+# On-device results — ViT-B/16 fp16
+# Device: Samsung Galaxy S22 (Family)
+# Datasets: image=d7mgrjpl7  text=d9ke4jdd9
+# Latency budget: 35 ms combined
+
+  pair                           local R@10  device R@10   img ms   txt ms  total ms  verdict
+  ----------------------------------------------------------------------------------------
+  PyTorch FP32 (local)               0.8805            —        —        —         —
+  ONNX FP32 (local ORT)              0.8728            —        —        —         —
+  ViT-B/16 fp16                           —       0.8805    16.61     4.39     21.00  PASS
+
+  Job IDs
+    ViT-B/16 fp16                  compile img=jpxwn4885 txt=j5mjqm175  profile img=jpy9rxk05 txt=jp0n3jw05
